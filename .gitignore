@@ -1,0 +1,21 @@
+# 模型权重（永不进仓库）
+models/
+*.safetensors
+*.engine
+
+# 日志与运行时产物
+*.log
+logs/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.ipynb_checkpoints/
+
+# 机器专属（符号链接指向本机路径）
+cuda-home/
+
+# 系统
+.DS_Store
+Thumbs.db
