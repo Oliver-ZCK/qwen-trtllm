@@ -134,13 +134,22 @@ Prompt：「用一句话介绍你自己。」
 ## 6. 复现
 
 ```bash
-# FP8 量化（CPU 校准，~5 分钟）
+# FP8 量化（CPU 校准，~5 分钟；GPU 校准 4.8s 版见 quantize_int8wo 同目录 b9_gpu_calibrate_fp8.py）
 python scripts/quantize_fp8.py
+# INT8-WO 量化（GPU 校准秒级；产物 8.7GB / W8A16，2026-12-27 复现一致）
+python scripts/quantize_int8wo.py
+# W4A16 AWQ 量化（GPU 搜索；产物 5.7GB 一致；耗时 100s vs 记录 826s，差异见脚本头注）
+python scripts/quantize_awq.py
+# INT8-SQ 量化 + 加载验证（预期 TRT-LLM 拒绝：unsupported quant mode [14]，2026-12-27 复现一致）
+python scripts/quantize_sq.py
+# BF16 基线测速（transformers，复现 36.5 锚点；2026-12-27 复现 34.3–36.7，贴带宽）
+python scripts/baseline_bf16.py
 # 冒烟测试（FP8 / W4A16 / INT8-WO 同理，替换模型路径）
 python scripts/smoke_test_fp8.py
 # 终端交互
 python scripts/chat.py
 ```
 
-校准文本：24 条合成中英文短句（见 quantize_fp8.py 内 CALIB_TEXTS）。
+校准文本：24 条合成中英文短句（见 quantize_fp8.py 内 CALIB_TEXTS，
+三个量化脚本共用同一份——单变量原则）。
 KV cache 配置、显存预算的完整讨论见 REPRO.md 与 docs/issues.md 第 1 条。
