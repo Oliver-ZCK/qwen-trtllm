@@ -111,3 +111,6 @@ python scripts/smoke_test_fp8.py                                    # 首次运�
 | 链接报 `cannot find -lcuda` | WSL 驱动库不在链接路径 | build_toolchain.sh 已含 lib64→/usr/lib/wsl/lib 链接 |
 | nohup 后台任务无声死亡 | WSL 会话断开后虚拟机 ~8s 关机 | 长任务保持客户端连接（勿脱离） |
 | conda install 要求 `conda tos accept` | 新版 conda 通道条款门禁 | 按提示执行 tos accept，或 --override-channels 绕开 |
+| CPU 密集任务（量化/编译）莫名被杀（exit 137） | WSL 内存默认只有宿主一半 | `C:\Users\Oliver\.wslconfig` 设 `memory=24GB` 后 `wsl --shutdown` |
+| 放置过夜的后台任务早上全部消失 | 机器睡眠会挂起 WSL 虚拟机 | 电源保活进程（SetThreadExecutionState）或关闭睡眠 |
+| 数据集下载卡死（如 MMLU 原始源站） | HF 镜像有出口限流；部分数据集绕过镜像直连原始源 | 换数据源（ModelScope）或错峰重试 |

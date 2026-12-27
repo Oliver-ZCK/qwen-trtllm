@@ -11,17 +11,22 @@
 不足以容纳任何长度的 KV cache（证据链见 [results/phase_a.md](results/phase_a.md)）。
 在本项目的目标硬件（RTX 4070 Ti Super 16GB）上，**量化不是优化手段，而是运行前提**。
 
-## 首批结果
+## 量化阶梯（首批结果）
 
-| 项 | 值 |
-|---|---|
-| 模型 | Qwen2.5-7B-Instruct（ModelOpt FP8 PTQ，24 条合成文本校准 223s） |
-| 权重体积 | BF16 14.9GB → **FP8 8.2GB**（-45%） |
-| 单流生成速度 | **63.8 tok/s**（冒烟首测：19 tokens / 0.30s，batch=1） |
-| 速度分析 | 63.8 ≈ 显存带宽理论上限（504GB/s ÷ 8.2GB ≈ 61 tok/s），解码阶段已贴带宽极限 |
-| 量化产物 | HF 格式 + `hf_quant_config.json`，TRT-LLM 直接加载 |
+| 档位 | 权重体积 | 校准成本 | 单流速度 | vs 基线 | MMLU | 输出质量 | TRT-LLM 兼容 |
+|---|---|---|---|---|---|---|---|
+| **BF16 transformers 基线**（未优化参照） | BF16，2B/参数 | 14.9 GB | **36.5 tok/s** | 1× | 参照 | ✅ 连贯 | — |
+| FP8 | 8.2 GB | 223 s | 63.8 / 59.4 tok/s | **1.75×** | 68.40% | ✅ 连贯 | ✅ |
+| INT8 weight-only | 8.7 GB | **4 s**（GPU 校准） | **71.0 tok/s** | **1.94×** | **70.20%** | ✅ 连贯 | ✅ |
+| W4A16 (AWQ) | 5.7 GB | 826 s（GPU） | **109.5 tok/s** ⚡ | **3.0×** | 67.70% | ⚠️ 重复循环 | ✅ |
+| INT8 SmoothQuant | 8.7 GB | 5 s（GPU） | — | — | ❌ 不支持 |
 
-> 冒烟首测为单条 prompt 的非正式数据；严谨压测（trtllm-bench，多并发梯度）随 Phase B/C 更新。
+速度为单流冒烟口径（batch=1）；FP8 双次测量（63.8 / 59.4）验证复现性。
+63.8 ≈ 显存带宽理论上限（504GB/s ÷ 8.2GB），解码阶段已贴带宽极限。
+W4A16 输出存在 INT4 典型退化（重复循环）——速度 1.8× 的代价实证。
+完整数据、证据链与输出样本对照见 [results/phase_b.md](results/phase_b.md)。
+
+> 多并发正式压测（trtllm-bench）、PPL/任务基准随 Phase C 更新。
 
 ## 快速开始
 
@@ -43,9 +48,10 @@ python scripts/chat.py
 
 | 档位 | 配置 | 状态 |
 |---|---|---|
-| FP8 | `mtq.FP8_DEFAULT_CFG` | ✅ 已完成（本仓库当前基线） |
-| W4A16 | `mtq.INT4_AWQ_CFG` | 🔜 Phase B |
-| INT8 | `mtq.INT8_SMOOTHQUANT_CFG` | 🔜 Phase B |
+| FP8 | `mtq.FP8_DEFAULT_CFG` | ✅ 已完成 |
+| INT8 weight-only | `mtq.INT8_WEIGHT_ONLY_CFG` | ✅ 已完成（速度/质量甜点） |
+| W4A16 | `mtq.INT4_AWQ_CFG` | ✅ 已完成（极限压缩，质量退化） |
+| INT8 SmoothQuant | `mtq.INT8_SMOOTHQUANT_CFG` | ❌ TRT-LLM torch 后端不支持 |
 | 并发压测 | `trtllm-bench` | 🔜 Phase C |
 
 ## 文档导航
