@@ -109,15 +109,17 @@ python scripts/vllm_fp8_c8.py       # vLLM FP8 并发 8
 
 - **W4A16 长输出重复循环**：INT4 典型退化，损伤集中 在长程生成稳定性
   （MMLU 全量仅 -1.8pp）；单轮问答场景不受影响
-- **量化档绝对 PPL 未采信**：TRT-LLM 引擎 prompt_logprobs 打分存在
-  未定位的口径问题（四轮诊断存档 ppl_v2.log），精度结论以 MMLU 为准
+- **TRT-LLM 引擎 PPL 打分路径系统性失真（已裁决）**：同权重同文本同公式
+  340.7 vs vLLM 10.21（33×），生成连贯性与量级合理性双证定罪——真实
+  FP8 PPL = 10.2（vs BF16 +37%，正常区间），证据链见
+  [docs/issues.md](docs/issues.md) 第 7 条
 - **INT8-SQ / INT8-WO 的 vLLM 加载**：ModelOpt 导出格式与 vLLM 0.36
   ModelOpt loader 白名单不对应——格式兼容性需查目标 runtime 并实测
 
 ## 文档导航
 
 - [REPRO.md](REPRO.md) —— 环境搭建完整复现指南（含速查表）
-- [docs/issues.md](docs/issues.md) —— 关键技术问题与解决（六项）
+- [docs/issues.md](docs/issues.md) —— 关键技术问题与解决（七项）
 - [results/phase_a.md](results/phase_a.md) —— 环境搭建证据链与 BF16 显存墙
 - [results/phase_b.md](results/phase_b.md) —— 量化阶梯完整数据、MMLU、兼容性矩阵、PPL 限制
 - [results/phase_c.md](results/phase_c.md) —— 并发压测、三档并发对照、框架对比、MMLU 全量、功耗数据
