@@ -10,27 +10,34 @@
 
 1. **BF16 7B 无法在 16GB 消费卡运行**——权重加载后 KV cache 无立足之地
    （六次配置实验证据链）。**量化不是优化手段，是运行前提**。
-2. **INT8 weight-only 是甜点档**：71.0 tok/s（超 FP8 的 63.8）、MMLU 三档最高
-   （70.20%）、校准仅 4 秒——被多数人选 FP8 的惯性低估。
-3. **W4A16 的取舍实证**：速度 3.0×、MMLU 仅 -0.7pp，但长输出重复循环——
-   INT4 的损伤集中在长程生成稳定性，不在知识推理。
+2. **INT8 weight-only 是甜点档**：71.0 tok/s（超 FP8 的 63.8）、MMLU 全量
+   14042 题三档最高（70.36%）、校准仅 4 秒——被多数人选 FP8 的惯性低估。
+3. **W4A16 的取舍实证**：速度 3.0×、MMLU 仅 -1.8pp（全量口径 vs FP8），
+   但长输出重复循环——INT4 的损伤集中在长程生成稳定性，不在知识推理。
 4. **INT8-SQ 被 TRT-LLM 与 vLLM 同时拒绝**（量化 5 秒成功，部署双杀）——
    能量化 ≠ 能部署。
 5. **并发扩展无饱和**：16 并发吞吐 12.6×、P50 延迟仅 +25%、边际效率 91%。
 6. **并发下"体积即吞吐"**：并发 8 三档对照——W4A16 657 / FP8 520 / INT8-WO
-   467 tok/s，排序完全由权重体积决定，实测全贴带宽理论上限（93%~106%）。
-   INT8-WO 输 FP8 约 10%：INT8 权重反量化回 FP16 GEMM，吃不到 FP8
-   tensor core 的低精度算力——量化选型要看"权重格式 × 计算路径"两维。
+   467 tok/s，排序完全由权重体积决定，实测全贴带宽理论上限（93%~106%）；
+   c16 W4A16 破千（1035.6 tok/s）。INT8-WO 输 FP8 约 10%：INT8 权重反量化回
+   FP16 GEMM，吃不到 FP8 tensor core 的低精度算力——量化选型要看
+   "权重格式 × 计算路径"两维。
+7. **框架选型随场景反转**：同为 FP8，单流 vLLM 快 ~10%（70.1 vs 63.8），
+   并发 8 TRT-LLM 反超 6.8%（519.7 vs 486.5）——交互式单用户选 vLLM、
+   多并发服务选 TRT-LLM，"哪个框架快"取决于并发形态。
 
 ## 量化阶梯
 
-| 档位 | 产物体积 | 校准（GPU） | 单流速度 | vs 基线 | MMLU | 质量 | TRT-LLM |
+| 档位 | 产物体积 | 校准（GPU） | 单流速度 | vs 基线 | MMLU（全量） | 质量 | TRT-LLM |
 |---|---|---|---|---|---|---|---|
 | **BF16 基线**（transformers，未优化参照） | 14.9 GB | — | 36.5 tok/s（三轮 ±0.5%） | 1× | 参照 | ✅ | — |
-| FP8（权重+激活，E4M3） | 8.2 GB | **4.8 s**（GPU） | 63.8 / 59.4 tok/s | 1.75× | 68.40% | ✅ | ✅ |
-| **INT8 weight-only** | 8.7 GB | **4 s**（GPU） | **71.0 tok/s** 🏆 | **1.94×** | **70.20%** | ✅ 连贯 | ✅ |
-| **W4A16 (AWQ)** | 5.7 GB | 826 s（GPU，搜索缩放） | **109.5 tok/s** ⚡ | **3.0×** | 67.70% | ⚠️ 长输出重复循环 | ✅ |
+| FP8（权重+激活，E4M3） | 8.2 GB | **4.8 s**（GPU） | 63.8 / 59.4 tok/s | 1.75× | 69.42% | ✅ | ✅ |
+| **INT8 weight-only** | 8.7 GB | **4 s**（GPU） | **71.0 tok/s** 🏆 | **1.94×** | **70.36%** | ✅ 连贯 | ✅ |
+| **W4A16 (AWQ)** | 5.7 GB | 826 s（GPU，搜索缩放） | **109.5 tok/s** ⚡ | **3.0×** | 67.65% | ⚠️ 长输出重复循环 | ✅ |
 | INT8 SmoothQuant | 8.7 GB | 5 s（GPU） | — | — | ❌ 双 runtime 拒绝加载 | — |
+
+MMLU 为全量 14042 题口径（0-shot 字母提取，三模型同题同打分；与抽样 2000 题
+复测排序完全一致，见 [phase_c.md](results/phase_c.md) 第 5 节）。
 
 **带宽模型两层验证**（解码速度 ≈ 显存带宽 ÷ 权重体积）：
 
@@ -59,15 +66,16 @@ W4A16：504 ÷ 3.5         ≈ 144 理论 → 实测 109.5（76%，INT4 反量�
 - 单用户速度摊薄规律：75.1 → 65.4 → 59.9（-20%）——交互式场景低并发保体验、
   API 服务高并发保吞吐
 
-**三档并发对照（并发 8，同一压测集，见 [phase_c.md](results/phase_c.md) 第 4 节）**：
+**三档并发对照（同一压测集，见 [phase_c.md](results/phase_c.md) 第 4 节）**：
 
-| 档位 | 权重体积 | 输出吞吐 | 实测/带宽理论 |
+| 档位 | 权重体积 | c8 吞吐 | c16 吞吐 |
 |---|---|---|---|
-| W4A16 | 5.7 GB | **657.4 tok/s** | 93% |
-| FP8 | 8.2 GB | 519.7 tok/s | 106% |
-| INT8-WO | 8.7 GB | 467.4 tok/s | 101% |
+| W4A16 | 5.7 GB | **657.4 tok/s** | **1035.6 tok/s** ⚡破千 |
+| FP8 | 8.2 GB | 519.7 tok/s | 948.3 tok/s |
+| INT8-WO | 8.7 GB | 467.4 tok/s | 788.7 tok/s |
 
-并发下吞吐 ∝ 1/权重体积（FP8 行为 trtllm-bench 口径，另两档 llmapi 口径）。
+并发下吞吐 ∝ 1/权重体积：c8 三档全贴带宽理论（93%~106%），c16 贴合度松动
+（73%~96%）——并发甜点在 c8~c16 区间（FP8 行 trtllm-bench 口径，另两档 llmapi）。
 
 ## 服务化验证（trtllm-serve）
 
@@ -89,14 +97,18 @@ python scripts/smoke_test_fp8.py
 # 3. 终端交互聊天
 python scripts/chat.py
 
-# 4. MMLU 评测（ModelScope 数据 + 2000 题分层抽样）
+# 4. MMLU 评测（抽样 2000 题；全量 14042 题用 scripts/eval_mmlu_full.py）
 python scripts/eval_mmlu.py
+
+# 5. 并发压测与框架对照（模型路径在脚本顶部配置）
+python scripts/concurrent_eval.py   # llmapi 三档并发对照
+python scripts/vllm_fp8_c8.py       # vLLM FP8 并发 8
 ```
 
 ## 已知限制
 
 - **W4A16 长输出重复循环**：INT4 典型退化，损伤集中 在长程生成稳定性
-  （MMLU 仅 -0.7pp）；单轮问答场景不受影响
+  （MMLU 全量仅 -1.8pp）；单轮问答场景不受影响
 - **量化档绝对 PPL 未采信**：TRT-LLM 引擎 prompt_logprobs 打分存在
   未定位的口径问题（四轮诊断存档 ppl_v2.log），精度结论以 MMLU 为准
 - **INT8-SQ / INT8-WO 的 vLLM 加载**：ModelOpt 导出格式与 vLLM 0.36
@@ -108,7 +120,7 @@ python scripts/eval_mmlu.py
 - [docs/issues.md](docs/issues.md) —— 关键技术问题与解决（六项）
 - [results/phase_a.md](results/phase_a.md) —— 环境搭建证据链与 BF16 显存墙
 - [results/phase_b.md](results/phase_b.md) —— 量化阶梯完整数据、MMLU、兼容性矩阵、PPL 限制
-- [results/phase_c.md](results/phase_c.md) —— 并发压测、服务化验证、功耗数据
+- [results/phase_c.md](results/phase_c.md) —— 并发压测、三档并发对照、框架对比、MMLU 全量、功耗数据
 
 ## 环境栈
 
