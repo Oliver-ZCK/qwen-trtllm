@@ -1,37 +1,39 @@
-# 关键问题与解决
+# 关键技术问题与解决
 
-部署过程中遇到的核心技术问题，按"问题 → 根因分析 → 解法"整理。
-日常操作类琐事（缺包、路径、工具版本）已归入 [REPRO.md](../REPRO.md) 的问题速查表。
+面向读者：快速理解本项目遇到的深层技术问题与排查思路。
+操作类问题（缺包、路径、工具链版本）见 [REPRO.md](../REPRO.md) 速查表。
+
+每条按 **现象 → 根因 → 解法 → 工程启示** 组织。
 
 ---
 
-## 1. BF16 7B 无法装入 16GB 显存（核心问题）
+## 1. 16GB 显存无法运行 BF16 7B——KV cache 预算公式
 
 **现象**：加载 Qwen2.5-7B（BF16）时报
 `AssertionError: Impossible to fit in any sequence in kvCache`。
+六种配置（默认 / 砍上下文 / KV 池比例 5%→95% 扫描）全部失败。
 
-**根因分析**：KV cache 预分配池的预算公式为
+**根因**：KV cache 预分配池的预算公式为
 
 ```
 池预算 = free_gpu_memory_fraction × 总显存 − 已占用显存
 ```
 
-BF16 权重 14.2GB 加载后仅剩 ~700MB 可用。而单序列 KV 需求随上下文线性增长：
+BF16 权重 14.2GB 加载后仅剩 ~700MB。而单序列 KV 需求随上下文线性增长：
 
 ```
 每 token KV = 2(K+V) × 层数(28) × KV头(4) × 头维(128) × 2B ≈ 57KB/token
 默认 32K 上下文 → 单序列 1.87GB ≫ 剩余显存
 ```
 
-**收敛过程**（六次实验，每次排除一个假设）：默认配置 → 砍上下文至 4096
-（单序列需求降至 234MB）→ KV 池比例 5%→50%→95% 扫描 → 全部失败，
-证实池预算恒为负数，BF16 7B 在该卡上数学无解。完整证据链见
-[phase_a.md](../results/phase_a.md)。
+**解法**：FP8 量化（权重 8.2GB），剩余 ~8GB，问题消失。
 
-**解法**：FP8 量化（权重 14.2GB → 8.2GB），剩余显存升至 ~8GB，问题消失。
+**工程启示**：
+- 消费级显卡部署 7B 级模型，**量化是运行前提而非优化手段**
+- 显存预算算术（权重 + 激活 + KV 池 + 上下文开销）应成为部署工程师的肌肉记忆
+- 证据链价值：六次实验每次排除一个假设，最终定位为结构性资源约束而非配置错误
 
-**结论**：在消费级显卡上部署 7B 级模型，**量化不是优化手段，而是运行前提**。
-部署工程师的显存预算算术（权重 + 激活 + KV 池 + 上下文开销）应成为肌肉记忆。
+---
 
 ## 2. TRT-LLM 1.x 架构转向：PyTorch-first，无引擎编译
 
@@ -40,43 +42,48 @@ BF16 权重 14.2GB 加载后仅剩 ~700MB 可用。而单序列 KV 需求随上�
 **根因**：TRT-LLM 1.x 转向 PyTorch-first 架构——模型直接从 HF checkpoint 目录
 运行，优化在运行时完成（torch.compile + JIT kernel），引擎编译退居 legacy 路径。
 
-**影响与解法**：直接 `trtllm-serve serve <HF目录>` 或 llmapi Python API 加载；
-量化通过 ModelOpt 产出带 `hf_quant_config.json` 的量化 checkpoint，服务方式不变。
+**解法**：直接 `trtllm-serve serve <HF目录>` 或 llmapi Python API 加载。
 
-**教训**：大版本升级会改变工作流范式。网上教程存在版本滞后，以实装版本的
-CLI（`--help`）和自带示例为准，并锁定版本记录（见 REPRO.md）。
+**工程启示**：大版本升级会改变工作流范式。网上教程存在版本滞后，
+以实装版本的 CLI（`--help`）和自带示例为准，并锁定版本记录。
+
+---
 
 ## 3. wheel ABI 约束与 NVIDIA 双源分发结构
 
 **现象**：Python 3.14 环境装 tensorrt-llm 报 `Didn't find wheel`；装完 import 失败。
 
 **根因**：①TRT-LLM 轮子含针对特定 CPython 版本编译的二进制（cp310/cp312），
-3.14 的 ABI 不匹配；②PyPI 上的 tensorrt-llm 是占位包，真身托管在
-pypi.nvidia.com，需 `--extra-index-url` 双源安装。
+ABI 不匹配无法使用——**venv 只隔离包，不更换解释器**，需要 conda 安装
+Python 3.12 本体；②PyPI 上的 tensorrt-llm 是占位包，真身托管在
+pypi.nvidia.com（NVIDIA 双源分发结构）。
 
-**解法**：conda 建 Python 3.12 环境 + 双源安装。
+**解法**：conda 建 Python 3.12 + `--extra-index-url https://pypi.nvidia.com/`。
 
-**教训**：①wheel 是编译产物，"支持哪个 Python 版本"由上游构建矩阵决定，
-系统自带 Python 太新时需要独立解释器（venv 只隔离包，不换解释器）；
-②NVIDIA 系包的"PyPI 占位 + nvidia 源真身"是常见分发模式。
+**工程启示**：wheel 是编译产物，"支持哪个 Python 版本"由上游构建矩阵决定；
+NVIDIA 系包的"PyPI 占位 + nvidia 源真身"是常见分发模式。
 
-## 4. 首次推理暴露完整 JIT 工具链需求
+---
+
+## 4. flashinfer JIT 编译的工具链完整性
 
 **现象**：`import tensorrt_llm` 通过，但首次 `generate()` 时 flashinfer
 现场 JIT 编译采样 kernel，依次缺 ninja、nvcc、CUDA 头文件（cuda_runtime.h、
 curand.h）、驱动库（libcuda），五连失败。
 
-**根因分析**：torch 后端的推理 kernel 是运行时编译的，编译链每一环都有独立来源：
-ninja（pip）、nvcc 完整版（pip 包只含 ptxas，需 conda NVIDIA 频道的 cuda-nvcc
-并解决其对 gcc 依赖）、CUDA 头文件（运行库轮子不带，随 nvcc 环境安装）、
+**根因分析**：torch 后端的推理 kernel 是运行时编译的，编译链每一环都有
+独立来源：ninja（pip）、nvcc 完整版（pip 包只含 ptxas，需 conda NVIDIA 频道
+的 cuda-nvcc 并解决其对 gcc 的依赖）、CUDA 头文件（运行库轮子不带）、
 libcuda（WSL 场景由 Windows 驱动直通层 `/usr/lib/wsl/lib/` 提供）。
 
 **解法**：nvcc 装入独立 conda 环境（与主环境隔离，避免求解器冲突），
-通过符号链接"窗口"目录暴露给 CUDA_HOME；驱动库单独链接。已固化为一键脚本
-`scripts/setup/build_toolchain.sh`。
+通过符号链接"窗口"目录暴露给 CUDA_HOME；驱动库单独链接。
+已固化为一键脚本 `scripts/setup/build_toolchain.sh`。
 
-**教训**：**环境验证通过（import OK）≠ 推理可用**。JIT 编译型框架的首次真实
-推理才会暴露完整工具链需求——部署验收必须包含一次端到端真实推理。
+**工程启示**：**环境验证通过（import OK）≠ 推理可用**。JIT 编译型框架的
+首次真实推理才会暴露完整工具链需求——部署验收必须包含一次端到端真实推理。
+
+---
 
 ## 5. 系统库与 Python 包的分层边界
 
@@ -87,5 +94,33 @@ MPI 运行库本体是系统 C 库，pip 无法提供。
 
 **解法**：`apt install libopenmpi-dev openmpi-bin`。
 
-**教训**：部署环境的依赖分布在三层——Python 包（pip）、解释器版本（conda）、
-系统 C 库（apt）。排查依赖问题时先定位"它住在哪一层"。
+**工程启示**：部署环境的依赖分布在三层——Python 包（pip）、解释器版本
+（conda）、系统 C 库（apt）。排查依赖问题时先定位"它住在哪一层"。
+
+---
+
+## 6. 量化格式 × runtime 兼容性矩阵（实测）
+
+**现象**：INT8 SmoothQuant 量化 5 秒完成，却无法被任何 runtime 加载；
+INT8 weight-only 在 TRT-LLM 是甜点档，vLLM 却拒绝加载。
+
+**根因**：不同 runtime 对量化格式的支持列表独立演化：
+- INT8-SQ（SmoothQuant）：TRT-LLM torch 后端 `unsupported quant mode: [14]`，
+  vLLM ModelOpt loader 白名单外——SQ 是 legacy C++ 引擎格式，torch-native
+  生态已抛弃
+- INT8 weight-only：TRT-LLM ✅，vLLM 的 ModelOpt loader 白名单中
+  `INT8_PB_WO` 与 ModelOpt `INT8_WEIGHT_ONLY` 导出**命名相似但格式不对应**
+
+**实测矩阵**（同一套 ModelOpt 导出产物）：
+
+| 格式 | TRT-LLM 1.3.0 torch | vLLM 0.36.0 | FP8 档速度对比 |
+|---|---|---|---|
+| FP8 | ✅ 63.8/59.4 tok/s | ✅ | TRT-LLM 63.8 vs **vLLM 70.1**（vLLM 快 ~10%） |
+| INT8-WO | ✅ 71.0 tok/s | ❌ | — |
+| W4A16 AWQ | ✅ 109.5 tok/s | 未测 | — |
+| INT8-SQ | ❌ | ❌ | — |
+
+**工程启示**：能量化 ≠ 能部署 ≠ 能被目标 runtime 加载——三个独立问题。
+量化格式的选型必须查目标 runtime 的兼容列表并实测——本项目中三次加载
+拒绝全部在部署阶段才暴露。附加发现：FP8 档 vLLM 反而快 ~10%，
+"TRT-LLM 一定更快"的默认假设不成立，框架选型必须实测自己的模型与硬件。
