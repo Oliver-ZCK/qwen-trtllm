@@ -117,7 +117,7 @@ INT8 weight-only 在 TRT-LLM 是甜点档，vLLM 却拒绝加载。
 |---|---|---|---|
 | FP8 | ✅ 63.8/59.4 tok/s | ✅ | TRT-LLM 63.8 vs **vLLM 70.1**（vLLM 快 ~10%） |
 | INT8-WO | ✅ 71.0 tok/s | ❌ | — |
-| W4A16 AWQ | ✅ 109.5 tok/s | 未测 | — |
+| W4A16 AWQ | ✅ 109.5 tok/s | ❌（白名单外） | — |
 | INT8-SQ | ❌ | ❌ | — |
 
 **工程启示**：能量化 ≠ 能部署 ≠ 能被目标 runtime 加载——三个独立问题。
