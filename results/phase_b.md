@@ -104,10 +104,10 @@ Prompt：「用一句话介绍你自己。」
 2. TRT-LLM 引擎 prompt_logprobs 打分路径的系统性数值/对齐问题
    （流畅短文本 NLL 2.0 正常 vs 长文本多窗口异常的矛盾未解）
 
-**诊断过程存档**：ppl_v2.log（四轮）+ b6_diag_logprobs.py（逐 token 转储脚本，
-可随时重跑）。**精度维度结论以 MMLU 为准**（68.40 / 70.20 / 67.70%）。
-
-## 5. 兼容性矩阵（实测，含双框架对比）
+**诊断过程存档**（均已入库可重跑）：`scripts/vllm_ppl_eval.py`（vLLM 独立测量通道）、
+`scripts/ppl_mech_trt.py` / `scripts/ppl_mech_vllm.py`（逐位置 logprob 机理诊断，
+见 `~/trt-project/` 工作副本）。
+**精度维度结论以 MMLU 为准**（68.40 / 70.20 / 67.70%）。
 
 ## 5. 兼容性矩阵（实测，含双框架对比）
 
